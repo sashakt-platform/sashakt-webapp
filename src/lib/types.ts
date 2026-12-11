@@ -222,6 +222,9 @@ export type TResultData = {
 	sections?: TSectionResult[] | null;
 	certificate_download_url?: string;
 	external_identifier?: string | null;
+	// Display-only attributes the external system sent at launch (e.g. name,
+	// display_id). Stored and returned by the backend without interpretation.
+	external_attributes?: Record<string, unknown> | null;
 };
 
 export type TFeedback = {

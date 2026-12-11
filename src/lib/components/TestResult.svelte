@@ -28,6 +28,18 @@
 	const partiallyCorrect = $derived(resultData?.partially_correct ?? 0);
 	const sections = $derived(resultData?.sections ?? []);
 
+	// The student's own id as their organization knows it. Prefer the
+	// human-facing display_id sent at launch; fall back to the raw external id
+	// for students launched before display ids were sent.
+	const studentId = $derived.by(() => {
+		const displayId = resultData?.external_attributes?.display_id;
+		if (typeof displayId === 'string' || typeof displayId === 'number') {
+			const text = String(displayId).trim();
+			if (text) return text;
+		}
+		return resultData?.external_identifier || null;
+	});
+
 	// Hide a column no section can fill, rather than a row of dashes.
 	const anySectionHasMarks = $derived(sections.some((s) => s.marks_maximum !== null));
 	const anySectionHasPartial = $derived(sections.some((s) => s.partially_correct > 0));
@@ -97,11 +109,6 @@
 			<h2 class="text-foreground mb-1 text-lg font-bold">
 				"{testDetails.name}" {$t('Submitted')}
 			</h2>
-			{#if resultData?.external_identifier}
-				<p class="text-muted-foreground mb-1 text-sm">
-					{$t('User ID')}: {resultData.external_identifier}
-				</p>
-			{/if}
 			<p class="text-muted-foreground mb-4 text-sm">
 				{#if testDetails.completion_message}
 					<RichText content={testDetails.completion_message} class="text-left" />
@@ -112,6 +119,11 @@
 					{resultData.marks_obtained}/{resultData.marks_maximum}
 				</p>
 				<p class="text-primary mt-1 text-sm font-medium">{$t('Your Score')}</p>
+			{/if}
+			{#if studentId}
+				<p class="text-muted-foreground mt-3 text-sm">
+					{$t('Student ID')}: {studentId}
+				</p>
 			{/if}
 		</div>
 
