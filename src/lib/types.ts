@@ -255,4 +255,5 @@ export type TTestDetails = {
 	// The org requires candidates to arrive from their student portal, so the
 	// landing page says so instead of offering a start it would have to reject.
 	blocks_anonymous_start?: boolean;
+	theme?: Record<string, string>;
 };

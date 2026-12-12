@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import TestTimer from '$lib/components/TestTimer.svelte';
 	import InstructionsDialog from '$lib/components/InstructionsDialog.svelte';
+	import ThemeStyle from '$lib/components/ThemeStyle.svelte';
 	import List from '@lucide/svelte/icons/list';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '$lib/components/ui/button';
@@ -27,6 +28,8 @@
 	);
 	const pauseTimerWhenInactive = $derived(page.data.testData?.pause_timer_when_inactive ?? false);
 </script>
+
+<ThemeStyle tokens={page.data.testData?.theme} />
 
 <nav class="bg-card border-border sticky top-0 z-50 border-b px-6 py-6">
 	<div class="grid grid-cols-[auto_1fr_auto] items-center lg:hidden">
