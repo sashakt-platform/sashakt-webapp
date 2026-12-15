@@ -156,5 +156,6 @@
 	"Partially Correct": "Partially Correct",
 	"Attempt Rate": "Attempt Rate",
 	"Section summary": "Section summary",
-	"Failed to load your answers. Please try again.": "Failed to load your answers. Please try again."
+	"Failed to load your answers. Please try again.": "Failed to load your answers. Please try again.",
+	"Retry": "Retry"
 }
