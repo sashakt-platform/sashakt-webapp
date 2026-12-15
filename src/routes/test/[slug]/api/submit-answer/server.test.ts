@@ -62,9 +62,9 @@ describe('POST /test/[slug]/api/submit-answer', () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(createMockResponse({ success: true }) as unknown as Response)
 			.mockResolvedValueOnce(
-				createMockResponse([
-					{ question_revision_id: 1, submitted_answer: '[101]', correct_answer: [101] }
-				]) as unknown as Response
+				createMockResponse({
+					items: [{ question_revision_id: 1, submitted_answer: '[101]', correct_answer: [101] }]
+				}) as unknown as Response
 			);
 
 		const mockCookies = createMockCookies();
@@ -81,6 +81,9 @@ describe('POST /test/[slug]/api/submit-answer', () => {
 		expect(data.success).toBe(true);
 		expect(data.correct_answer).toEqual([101]);
 		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(fetch).mock.calls[1][0]).toBe(
+			`http://test-backend.com/candidate/${mockCandidate.candidate_test_id}/review-feedback?candidate_uuid=${mockCandidate.candidate_uuid}&question_revision_ids=1&page=1&size=1`
+		);
 	});
 
 	it('should return the solution when the review-feedback entry has one', async () => {
@@ -88,14 +91,16 @@ describe('POST /test/[slug]/api/submit-answer', () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(createMockResponse({ success: true }) as unknown as Response)
 			.mockResolvedValueOnce(
-				createMockResponse([
-					{
-						question_revision_id: 1,
-						submitted_answer: '[101]',
-						correct_answer: [101],
-						solution: 'Because option A satisfies the condition.'
-					}
-				]) as unknown as Response
+				createMockResponse({
+					items: [
+						{
+							question_revision_id: 1,
+							submitted_answer: '[101]',
+							correct_answer: [101],
+							solution: 'Because option A satisfies the condition.'
+						}
+					]
+				}) as unknown as Response
 			);
 
 		const mockCookies = createMockCookies();
@@ -117,9 +122,9 @@ describe('POST /test/[slug]/api/submit-answer', () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(createMockResponse({ success: true }) as unknown as Response)
 			.mockResolvedValueOnce(
-				createMockResponse([
-					{ question_revision_id: 1, submitted_answer: '[101]', correct_answer: [101] }
-				]) as unknown as Response
+				createMockResponse({
+					items: [{ question_revision_id: 1, submitted_answer: '[101]', correct_answer: [101] }]
+				}) as unknown as Response
 			);
 
 		const mockCookies = createMockCookies();
@@ -161,14 +166,16 @@ describe('POST /test/[slug]/api/submit-answer', () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(createMockResponse({ success: true }) as unknown as Response)
 			.mockResolvedValueOnce(
-				createMockResponse([
-					{
-						question_revision_id: 1,
-						submitted_answer: '[101]',
-						correct_answer: [101],
-						tags: [{ tag_type: 'Difficulty', tag: ['Easy'] }]
-					}
-				]) as unknown as Response
+				createMockResponse({
+					items: [
+						{
+							question_revision_id: 1,
+							submitted_answer: '[101]',
+							correct_answer: [101],
+							tags: [{ tag_type: 'Difficulty', tag: ['Easy'] }]
+						}
+					]
+				}) as unknown as Response
 			);
 
 		const mockCookies = createMockCookies();
@@ -190,9 +197,9 @@ describe('POST /test/[slug]/api/submit-answer', () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(createMockResponse({ success: true }) as unknown as Response)
 			.mockResolvedValueOnce(
-				createMockResponse([
-					{ question_revision_id: 1, submitted_answer: '[101]', correct_answer: [101] }
-				]) as unknown as Response
+				createMockResponse({
+					items: [{ question_revision_id: 1, submitted_answer: '[101]', correct_answer: [101] }]
+				}) as unknown as Response
 			);
 
 		const mockCookies = createMockCookies();

@@ -1,5 +1,9 @@
 import { BACKEND_URL } from '$env/static/private';
-import { normalizeFeedbackEntry, type TFeedbackEntry } from '$lib/helpers/feedbackHelpers';
+import {
+	normalizeFeedbackEntry,
+	REVIEW_PAGE_SIZE,
+	type TFeedbackEntry
+} from '$lib/helpers/feedbackHelpers';
 import type { TTestQuestionsResponse } from '$lib/types';
 
 export type TState = {
@@ -100,11 +104,60 @@ export const getTestQuestions = async (
 };
 
 /**
- * The answer review and question data behind "View All Answers".
+ * One page of review feedback from the backend's paginated review-feedback
+ * endpoint.
+ *
+ * With `questionRevisionIds` the backend pages over exactly those ids (in that
+ * order), so the page size is set to cover them all. Without them it pages over
+ * the candidate's assigned order. Fetching marks the returned questions as
+ * reviewed. Returns null rather than throwing.
+ */
+export const getReviewFeedback = async (
+	candidate_test_id: number,
+	candidate_uuid: string,
+	{
+		questionRevisionIds,
+		page = 1,
+		size = REVIEW_PAGE_SIZE
+	}: { questionRevisionIds?: number[]; page?: number; size?: number } = {},
+	eventFetch: typeof fetch = fetch
+): Promise<{ items: TFeedbackEntry[]; total: number } | null> => {
+	const params = new URLSearchParams({ candidate_uuid });
+	if (questionRevisionIds?.length) {
+		for (const id of questionRevisionIds) params.append('question_revision_ids', String(id));
+		params.set('page', '1');
+		params.set('size', String(questionRevisionIds.length));
+	} else {
+		params.set('page', String(page));
+		params.set('size', String(size));
+	}
+
+	try {
+		const response = await eventFetch(
+			`${BACKEND_URL}/candidate/${candidate_test_id}/review-feedback?${params}`,
+			{ method: 'GET', headers: { accept: 'application/json' } }
+		);
+		if (!response.ok) return null;
+
+		const data = await response.json();
+		if (!Array.isArray(data?.items)) return null;
+		return {
+			items: data.items.map(normalizeFeedbackEntry),
+			total: data.total ?? data.items.length
+		};
+	} catch (error) {
+		console.error('Error fetching review feedback:', error);
+		return null;
+	}
+};
+
+/**
+ * The question data and first page of feedback behind "View All Answers".
  *
  * Fetched on demand, when the candidate opens the review, rather than with the
- * result. Returns nulls rather than throwing; the caller decides how to report
- * a payload that could not be fetched.
+ * result. Later pages are fetched through getReviewFeedback. Returns nulls
+ * rather than throwing; the caller decides how to report a payload that could
+ * not be fetched.
  */
 export const getReviewPayload = async (
 	candidate_test_id: number,
@@ -117,18 +170,11 @@ export const getReviewPayload = async (
 	testQuestions: TTestQuestionsResponse | null;
 }> => {
 	try {
-		const [feedbackResponse, testQuestions] = await Promise.all([
-			eventFetch(
-				`${BACKEND_URL}/candidate/${candidate_test_id}/review-feedback?candidate_uuid=${candidate_uuid}`,
-				{ method: 'GET', headers: { accept: 'application/json' } }
-			),
+		const [feedbackPage, testQuestions] = await Promise.all([
+			getReviewFeedback(candidate_test_id, candidate_uuid, {}, eventFetch),
 			getTestQuestions(candidate_test_id, candidate_uuid)
 		]);
-
-		if (!feedbackResponse.ok) return { feedback: null, testQuestions };
-
-		const feedbackData = await feedbackResponse.json();
-		return { feedback: feedbackData.map(normalizeFeedbackEntry), testQuestions };
+		return { feedback: feedbackPage?.items ?? null, testQuestions };
 	} catch (error) {
 		console.error('Error fetching feedback:', error);
 		return { feedback: null, testQuestions: null };

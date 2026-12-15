@@ -32,9 +32,10 @@
 	const hasRenderableQuestions = $derived(
 		normalizeTestQuestions(data.testQuestions).questions.length > 0
 	);
-	// The answer review is fetched on first open and kept for later opens.
+	// The answer review is fetched on first open and kept for later opens. Its
+	// feedback arrives a page at a time and is cached by question revision id.
 	let review = $state<{
-		feedback: TFeedbackEntry[];
+		feedbackById: Record<number, TFeedbackEntry>;
 		testQuestions: TTestQuestionsResponse;
 	} | null>(null);
 
@@ -48,20 +49,32 @@
 	// an already-submitted test (load data), so take whichever candidate is present.
 	const reviewCandidate = $derived(form?.candidate ?? data.candidate);
 
+	const postReview = async (body: Record<string, unknown>) => {
+		const response = await fetch('/api/review-feedback', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ candidate: reviewCandidate, ...body })
+		});
+		if (!response.ok) throw new Error('Failed to load the answer review');
+		return response.json();
+	};
+
+	const indexFeedback = (entries: TFeedbackEntry[]) =>
+		Object.fromEntries(entries.map((entry) => [entry.question_revision_id, entry]));
+
 	// Throws when the review cannot be loaded; TestResult shows the error.
 	async function handleViewFeedback() {
 		if (!review) {
-			const response = await fetch('/api/review-feedback', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ candidate: reviewCandidate })
-			});
-			if (!response.ok) throw new Error('Failed to load the answer review');
-
-			const { feedback, testQuestions } = await response.json();
-			review = { feedback, testQuestions };
+			const { feedback, testQuestions } = await postReview({});
+			review = { feedbackById: indexFeedback(feedback), testQuestions };
 		}
 		showFeedbackView = true;
+	}
+
+	// Throws when the page cannot be loaded; ViewFeedback shows the error.
+	async function loadReviewFeedback(questionRevisionIds: number[]) {
+		const { feedback } = await postReview({ question_revision_ids: questionRevisionIds });
+		if (review) Object.assign(review.feedbackById, indexFeedback(feedback));
 	}
 
 	function handleBackToResults() {
@@ -78,8 +91,9 @@
 	{#if showFeedbackView && review && reviewCandidate}
 		<ViewFeedback
 			candidate={reviewCandidate}
-			feedback={review.feedback}
+			feedbackById={review.feedbackById}
 			testQuestions={review.testQuestions}
+			onLoadFeedback={loadReviewFeedback}
 			onBack={handleBackToResults}
 		/>
 	{:else if data.candidate === undefined}

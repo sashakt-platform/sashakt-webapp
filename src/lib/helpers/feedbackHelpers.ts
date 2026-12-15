@@ -8,6 +8,12 @@ export const GRADABLE_QUESTION_TYPES = new Set([
 	question_type_enum.MATRIXMATCH
 ]);
 
+/** Questions per page in the answer review; matches the backend's default. */
+export const REVIEW_PAGE_SIZE = 10;
+
+/** Most ids one review-feedback request may name (the backend's page-size cap). */
+export const REVIEW_MAX_IDS_PER_REQUEST = 100;
+
 export type TFeedbackEntry = {
 	question_revision_id: number;
 	submitted_answer: number[] | string;

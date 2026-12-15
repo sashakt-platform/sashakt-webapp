@@ -1,5 +1,6 @@
 import { BACKEND_URL } from '$env/static/private';
 import { getCandidate } from '$lib/helpers/getCandidate';
+import { getReviewFeedback } from '$lib/server/test';
 import type { TCandidate } from '$lib/types';
 import type { RequestHandler } from './$types';
 
@@ -94,20 +95,17 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		let tags = null;
 
 		if (is_reviewed && response && response.length > 0) {
-			try {
-				const feedbackRes = await fetch(
-					`${BACKEND_URL}/candidate/${candidate.candidate_test_id}/review-feedback?candidate_uuid=${candidate.candidate_uuid}&question_revision_ids=${question_revision_id}`,
-					{ method: 'GET', headers: { accept: 'application/json' } }
-				);
-				if (feedbackRes.ok) {
-					const feedbackData = await feedbackRes.json();
-					if (feedbackData.length > 0) {
-						correct_answer = feedbackData[0].correct_answer;
-						solution = feedbackData[0].solution ?? null;
-						tags = feedbackData[0].tags ?? null;
-					}
-				}
-			} catch {}
+			const feedback = await getReviewFeedback(
+				candidate.candidate_test_id,
+				candidate.candidate_uuid,
+				{ questionRevisionIds: [question_revision_id] }
+			);
+			const entry = feedback?.items[0];
+			if (entry) {
+				correct_answer = entry.correct_answer;
+				solution = entry.solution ?? null;
+				tags = entry.tags?.length ? entry.tags : null;
+			}
 		}
 
 		return new Response(JSON.stringify({ success: true, correct_answer, solution, tags }), {
