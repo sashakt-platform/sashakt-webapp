@@ -128,7 +128,7 @@
 					href={hasExternal.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+					class="text-primary inline-flex items-center gap-1 text-sm hover:underline"
 				>
 					<ExternalLink size={14} />
 					{hasExternal.provider !== 'generic' ? hasExternal.provider : 'External media'}
