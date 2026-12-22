@@ -92,7 +92,23 @@ describe('TestResult', () => {
 		expect(screen.queryByText('Unanswered')).not.toBeInTheDocument();
 	});
 
-	it('should display external identifier when present', () => {
+	it('should show the display id from external attributes as the student id', () => {
+		render(TestResult, {
+			props: {
+				resultData: {
+					...mockResultData,
+					external_identifier: '123456',
+					external_attributes: { name: 'Asha', display_id: 'STU-1' }
+				},
+				testDetails: mockTestData
+			}
+		});
+
+		expect(screen.getByText('Student ID: STU-1')).toBeInTheDocument();
+		expect(screen.queryByText(/123456/)).not.toBeInTheDocument();
+	});
+
+	it('should fall back to the external identifier when no display id was sent', () => {
 		render(TestResult, {
 			props: {
 				resultData: { ...mockResultData, external_identifier: '123456' },
@@ -100,10 +116,25 @@ describe('TestResult', () => {
 			}
 		});
 
-		expect(screen.getByText('User ID: 123456')).toBeInTheDocument();
+		expect(screen.getByText('Student ID: 123456')).toBeInTheDocument();
 	});
 
-	it('should not display external identifier when absent', () => {
+	it('should ignore a blank display id', () => {
+		render(TestResult, {
+			props: {
+				resultData: {
+					...mockResultData,
+					external_identifier: '123456',
+					external_attributes: { display_id: '  ' }
+				},
+				testDetails: mockTestData
+			}
+		});
+
+		expect(screen.getByText('Student ID: 123456')).toBeInTheDocument();
+	});
+
+	it('should not show a student id for anonymous candidates', () => {
 		render(TestResult, {
 			props: {
 				resultData: mockResultData,
@@ -111,7 +142,7 @@ describe('TestResult', () => {
 			}
 		});
 
-		expect(screen.queryByText(/User ID:/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Student ID:/)).not.toBeInTheDocument();
 	});
 
 	it('should display custom completion message when provided', () => {
