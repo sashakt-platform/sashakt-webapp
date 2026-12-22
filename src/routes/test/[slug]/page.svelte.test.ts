@@ -275,12 +275,15 @@ describe('Test Page - OMR Mode display', () => {
 });
 
 describe('Test Page - Feedback flow', () => {
+	// The backend returns a row for every question on the page, answered or not.
 	const mockFeedback = [
 		{
 			question_revision_id: 1,
 			submitted_answer: [101],
 			correct_answer: [102]
-		}
+		},
+		{ question_revision_id: 2, submitted_answer: [], correct_answer: [201, 202] },
+		{ question_revision_id: 3, submitted_answer: [], correct_answer: [301] }
 	];
 
 	const reviewResponse = () =>
@@ -345,6 +348,36 @@ describe('Test Page - Feedback flow', () => {
 			body: JSON.stringify({ candidate: mockCandidate })
 		});
 		expect(screen.queryByText('Submitted Successfully')).not.toBeInTheDocument();
+	});
+
+	it('should fetch feedback the first page is missing by question id', async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						success: true,
+						feedback: mockFeedback.slice(0, 2),
+						testQuestions: mockTestQuestionsResponse
+					})
+			} as Response)
+			.mockResolvedValueOnce({
+				ok: true,
+				json: () => Promise.resolve({ success: true, feedback: mockFeedback.slice(2) })
+			} as Response);
+		renderResult();
+
+		await fireEvent.click(screen.getByText('View All Answers'));
+		await vi.waitFor(() => {
+			expect(screen.getByText(mockQuestions[2].question_text)).toBeInTheDocument();
+		});
+
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(fetch).toHaveBeenLastCalledWith('/api/review-feedback', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ candidate: mockCandidate, question_revision_ids: [3] })
+		});
 	});
 
 	it('should not fetch the review again when it is reopened', async () => {

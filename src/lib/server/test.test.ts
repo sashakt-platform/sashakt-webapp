@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMockResponse } from '$lib/test-utils';
-import { getTestDetailsBySlug, getPreTestTimer, getTestQuestions, getTimeLeft } from './test';
+import {
+	getTestDetailsBySlug,
+	getPreTestTimer,
+	getTestQuestions,
+	getTimeLeft,
+	getReviewFeedback,
+	getReviewPayload
+} from './test';
 
 // Mock the environment variable
 vi.mock('$env/static/private', () => ({
@@ -216,6 +223,106 @@ describe('Server API Functions', () => {
 			);
 
 			await expect(getTimeLeft(1, 'uuid')).rejects.toThrow('Failed to fetch test time: 500 Error');
+		});
+	});
+
+	describe('getReviewFeedback', () => {
+		const page = (items: unknown[], total = items.length) =>
+			createMockResponse({ items, total, page: 1, size: 10, pages: 1 }) as unknown as Response;
+		const row = { question_revision_id: 5, submitted_answer: '[101]', correct_answer: [101] };
+
+		it('should request the first page in assigned order by default', async () => {
+			const eventFetch = vi.fn().mockResolvedValueOnce(page([row], 25));
+
+			const result = await getReviewFeedback(1, 'uuid', {}, eventFetch);
+
+			expect(eventFetch).toHaveBeenCalledWith(
+				'http://test-backend.com/candidate/1/review-feedback?candidate_uuid=uuid&page=1&size=10',
+				{ method: 'GET', headers: { accept: 'application/json' } }
+			);
+			expect(result).toEqual({
+				items: [
+					{
+						question_revision_id: 5,
+						submitted_answer: [101],
+						correct_answer: [101],
+						solution: null,
+						tags: []
+					}
+				],
+				total: 25
+			});
+		});
+
+		it('should request exactly the given question ids in one page', async () => {
+			const eventFetch = vi.fn().mockResolvedValueOnce(page([row]));
+
+			await getReviewFeedback(1, 'uuid', { questionRevisionIds: [7, 3, 9] }, eventFetch);
+
+			expect(eventFetch.mock.calls[0][0]).toBe(
+				'http://test-backend.com/candidate/1/review-feedback?candidate_uuid=uuid' +
+					'&question_revision_ids=7&question_revision_ids=3&question_revision_ids=9&page=1&size=3'
+			);
+		});
+
+		it('should return null when the backend responds with an error', async () => {
+			const eventFetch = vi.fn().mockResolvedValueOnce({ ok: false } as Response);
+
+			expect(await getReviewFeedback(1, 'uuid', {}, eventFetch)).toBeNull();
+		});
+
+		it('should return null for a response that is not a page', async () => {
+			const eventFetch = vi
+				.fn()
+				.mockResolvedValueOnce(createMockResponse([row]) as unknown as Response);
+
+			expect(await getReviewFeedback(1, 'uuid', {}, eventFetch)).toBeNull();
+		});
+
+		it('should return null when the request throws', async () => {
+			const eventFetch = vi.fn().mockRejectedValueOnce(new Error('network'));
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+
+			expect(await getReviewFeedback(1, 'uuid', {}, eventFetch)).toBeNull();
+		});
+	});
+
+	describe('getReviewPayload', () => {
+		it('should return the first feedback page alongside the test questions', async () => {
+			const testQuestions = { question_revisions: [{ id: 5 }], question_pagination: 5 };
+			const eventFetch = vi.fn().mockResolvedValueOnce(
+				createMockResponse({
+					items: [{ question_revision_id: 5, submitted_answer: null, correct_answer: [1] }],
+					total: 1
+				}) as unknown as Response
+			);
+			vi.mocked(fetch).mockResolvedValueOnce(
+				createMockResponse(testQuestions) as unknown as Response
+			);
+
+			const result = await getReviewPayload(1, 'uuid', eventFetch);
+
+			expect(result.testQuestions).toEqual(testQuestions);
+			expect(result.feedback).toEqual([
+				{
+					question_revision_id: 5,
+					submitted_answer: [],
+					correct_answer: [1],
+					solution: null,
+					tags: []
+				}
+			]);
+		});
+
+		it('should return null feedback when the feedback page fails', async () => {
+			const eventFetch = vi.fn().mockResolvedValueOnce({ ok: false } as Response);
+			vi.mocked(fetch).mockResolvedValueOnce(
+				createMockResponse({ question_revisions: [] }) as unknown as Response
+			);
+
+			const result = await getReviewPayload(1, 'uuid', eventFetch);
+
+			expect(result.feedback).toBeNull();
 		});
 	});
 });

@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mockCandidate } from '$lib/test-utils';
-import { getReviewPayload } from '$lib/server/test';
+import { getReviewFeedback, getReviewPayload } from '$lib/server/test';
 import { POST } from './+server';
 
 vi.mock('$lib/server/test', () => ({
+	getReviewFeedback: vi.fn(),
 	getReviewPayload: vi.fn()
 }));
 
@@ -88,5 +89,48 @@ describe('POST /api/review-feedback', () => {
 		const response = await call({ candidate: mockCandidate });
 
 		expect(response.status).toBe(502);
+	});
+
+	describe('with question_revision_ids', () => {
+		it('should return only the feedback for those questions', async () => {
+			const feedback = [{ question_revision_id: 11, submitted_answer: [], correct_answer: [1] }];
+			vi.mocked(getReviewFeedback).mockResolvedValueOnce({ items: feedback as any, total: 1 });
+
+			const response = await call({ candidate: mockCandidate, question_revision_ids: [11, 12] });
+			const data = await response.json();
+
+			expect(response.status).toBe(200);
+			expect(data).toEqual({ success: true, feedback });
+			expect(getReviewFeedback).toHaveBeenCalledWith(
+				mockCandidate.candidate_test_id,
+				mockCandidate.candidate_uuid,
+				{ questionRevisionIds: [11, 12] },
+				mockFetch
+			);
+			expect(getReviewPayload).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			['an empty list', []],
+			['a non-array', '11'],
+			['non-integer ids', [1.5]],
+			['non-positive ids', [0]],
+			['more than 100 ids', Array.from({ length: 101 }, (_, i) => i + 1)]
+		])('should return 400 for %s', async (_, question_revision_ids) => {
+			const response = await call({ candidate: mockCandidate, question_revision_ids });
+			const data = await response.json();
+
+			expect(response.status).toBe(400);
+			expect(data).toEqual({ success: false, error: 'Invalid question_revision_ids' });
+			expect(getReviewFeedback).not.toHaveBeenCalled();
+		});
+
+		it('should return 502 when the feedback could not be fetched', async () => {
+			vi.mocked(getReviewFeedback).mockResolvedValueOnce(null);
+
+			const response = await call({ candidate: mockCandidate, question_revision_ids: [11] });
+
+			expect(response.status).toBe(502);
+		});
 	});
 });

@@ -1,14 +1,26 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import SectionBanner from './SectionBanner.svelte';
 	import * as Card from '$lib/components/ui/card/index.js';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import { buildQuestionSetGroups, normalizeTestQuestions } from '$lib/helpers/questionSetHelpers';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import { Spinner } from '$lib/components/ui/spinner/index.js';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import { normalizeTestQuestions } from '$lib/helpers/questionSetHelpers';
 	import { t } from 'svelte-i18n';
-	import { question_type_enum, type TCandidate, type TSelection } from '$lib/types';
+	import {
+		question_type_enum,
+		type TCandidate,
+		type TQuestion,
+		type TSelection,
+		type TTestQuestionsResponse
+	} from '$lib/types';
 	import {
 		getCorrectSelectedCount,
 		getQuestionResult,
-		GRADABLE_QUESTION_TYPES
+		GRADABLE_QUESTION_TYPES,
+		REVIEW_PAGE_SIZE,
+		type TFeedbackEntry
 	} from '$lib/helpers/feedbackHelpers';
 	import RichText from './RichText.svelte';
 	import QuestionMedia from './QuestionMedia.svelte';
@@ -23,10 +35,19 @@
 
 	let {
 		candidate,
-		feedback = [],
+		feedbackById = {},
 		testQuestions,
+		onLoadFeedback = async () => {},
 		onBack
-	}: { candidate: TCandidate; feedback?: any; testQuestions?: any; onBack?: () => void } = $props();
+	}: {
+		candidate: TCandidate;
+		/** Feedback fetched so far, keyed by question revision id. */
+		feedbackById?: Record<number, TFeedbackEntry>;
+		testQuestions?: TTestQuestionsResponse | null;
+		/** Fetches feedback for these questions into `feedbackById`; throws on failure. */
+		onLoadFeedback?: (questionRevisionIds: number[]) => Promise<void>;
+		onBack?: () => void;
+	} = $props();
 
 	$effect(() => {
 		navState.onBack = onBack;
@@ -48,28 +69,86 @@
 	];
 
 	const normalizedTestQuestions = $derived(normalizeTestQuestions(testQuestions));
+	const questions = $derived(normalizedTestQuestions.questions);
+	const sectionByQuestionId = $derived(normalizedTestQuestions.sectionByQuestionId);
+	const totalPages = $derived(Math.max(1, Math.ceil(questions.length / REVIEW_PAGE_SIZE)));
 
-	const feedbackWithQuestions = $derived(
-		normalizedTestQuestions.questions.map((question: any) => {
-			const fb = (feedback ?? []).find((entry: any) => entry.question_revision_id === question.id);
+	let currentPage = $state(1);
+	const pageStart = $derived((currentPage - 1) * REVIEW_PAGE_SIZE);
+	const pageQuestions = $derived(questions.slice(pageStart, pageStart + REVIEW_PAGE_SIZE));
+	const pageBusy = $derived(loadingPage === currentPage || failedPage === currentPage);
 
-			const feedbackData = fb ?? {
+	const missingIdsOnPage = (page: number) =>
+		questions
+			.slice((page - 1) * REVIEW_PAGE_SIZE, page * REVIEW_PAGE_SIZE)
+			.map((question) => question.id)
+			.filter((id) => !(id in feedbackById));
+
+	// The page whose feedback is being fetched for display, and the page whose
+	// fetch failed. Prefetches set neither. Starts on page 1 when the first-open
+	// payload did not cover it, so its gaps aren't shown as unattempted.
+	let loadingPage = $state<number | null>(missingIdsOnPage(1).length > 0 ? 1 : null);
+	let failedPage = $state<number | null>(null);
+
+	// One request per page at a time, so a prefetch and a visit to the same
+	// page share the fetch rather than both firing.
+	const inflight = new Map<number, Promise<void>>();
+
+	function fetchPage(page: number): Promise<void> {
+		const missing = missingIdsOnPage(page);
+		if (missing.length === 0) return Promise.resolve();
+
+		const pending = inflight.get(page);
+		if (pending) return pending;
+
+		const request = onLoadFeedback(missing).finally(() => inflight.delete(page));
+		inflight.set(page, request);
+		return request;
+	}
+
+	// Called from navigation, not an $effect: the fetch writes feedbackById,
+	// which an effect reading it would re-run on.
+	async function showPage(page: number) {
+		if (failedPage === page) failedPage = null;
+		if (missingIdsOnPage(page).length > 0) loadingPage = page;
+		try {
+			await fetchPage(page);
+		} catch {
+			failedPage = page;
+		} finally {
+			if (loadingPage === page) loadingPage = null;
+		}
+		if (currentPage === page && failedPage !== page && page < totalPages) {
+			fetchPage(page + 1).catch(() => {});
+		}
+	}
+
+	function goToPage(page: number) {
+		if (page < 1 || page > totalPages || page === currentPage) return;
+		currentPage = page;
+		window.scrollTo({ top: 0, behavior: 'instant' });
+		showPage(page);
+	}
+
+	onMount(() => {
+		showPage(1);
+	});
+
+	// A question with no feedback row once its page has loaded was not answered;
+	// show it as unattempted. Until then (or if the load failed) show nothing.
+	const feedbackItem = (question: TQuestion) => {
+		const fb = feedbackById[question.id];
+		if (fb) return { fb, question };
+		if (pageBusy) return null;
+		return {
+			fb: {
 				question_revision_id: question.id,
 				submitted_answer: question.question_type === 'subjective' ? '' : [],
-				correct_answer: fb?.correct_answer ?? []
-			};
-
-			return { fb: feedbackData, question };
-		})
-	);
-
-	const feedbackItemByQuestionId = $derived(
-		new Map(feedbackWithQuestions.map((item) => [item.question.id, item]))
-	);
-
-	const feedbackQuestionSetGroups = $derived(
-		buildQuestionSetGroups(normalizedTestQuestions.questions, normalizedTestQuestions.questionSets)
-	);
+				correct_answer: []
+			},
+			question
+		};
+	};
 </script>
 
 {#snippet feedbackCard_1(item: any, idx: number)}
@@ -189,36 +268,93 @@
 	{/if}
 {/snippet}
 
+{#snippet pager()}
+	{#if totalPages > 1}
+		<nav
+			aria-label={$t('Answer Review')}
+			class="flex w-full max-w-2xl items-center justify-between gap-4 md:max-w-250"
+		>
+			<Button
+				variant="outline"
+				class="gap-1 pl-2.5"
+				disabled={currentPage === 1}
+				onclick={() => goToPage(currentPage - 1)}
+			>
+				<ChevronLeft class="size-4" />
+				{$t('Previous')}
+			</Button>
+			<span class="text-muted-foreground text-center text-xs font-medium sm:text-sm">
+				{$t('Page')}
+				{currentPage}
+				{$t('of')}
+				{totalPages}
+			</span>
+			<Button
+				variant="outline"
+				class="gap-1 pr-2.5"
+				disabled={currentPage === totalPages}
+				onclick={() => goToPage(currentPage + 1)}
+			>
+				{$t('Next')}
+				<ChevronRight class="size-4" />
+			</Button>
+		</nav>
+	{/if}
+{/snippet}
+
 <div class="bg-muted min-h-screen">
-	<div class="flex flex-col items-center px-4 py-6">
-		<h1 class="text-foreground mb-6 text-xl font-semibold">{$t('Answer Review')}</h1>
-		{#if feedbackWithQuestions.length === 0}
-			<p class="text-muted-foreground mt-10 text-center text-sm">
+	<div class="flex flex-col items-center gap-6 px-4 py-6">
+		<h1 class="text-foreground text-xl font-semibold">{$t('Answer Review')}</h1>
+		{#if questions.length === 0}
+			<p class="text-muted-foreground mt-4 text-center text-sm">
 				{$t('No feedback available. You did not attempt any questions.')}
 			</p>
-		{/if}
-		{#if feedbackQuestionSetGroups.length > 0}
-			{#each feedbackQuestionSetGroups as group (`${group.section.id ?? group.section.title}-${group.startIndex}`)}
-				<SectionBanner
-					title={group.section.title}
-					description={group.section.description}
-					maxQuestionsAllowedToAttempt={group.section.max_questions_allowed_to_attempt}
-					questionCount={group.questions.length}
-					class="bg-card mt-6 mb-3 w-full max-w-2xl rounded-xl border px-4 py-2.5 first:mt-0 md:max-w-250"
-				/>
-				{#each group.questions as question, sectionIndex (question.id)}
-					{@const item = feedbackItemByQuestionId.get(question.id)}
-					{#if item}
-						{@render feedbackCard_1(item, group.startIndex + sectionIndex)}
-					{/if}
-				{/each}
-			{/each}
 		{:else}
-			<div class="flex w-full flex-col items-center gap-6">
-				{#each feedbackWithQuestions as item, idx (item.question.id)}
-					{@render feedbackCard_1(item, idx)}
-				{/each}
-			</div>
+			{@render pager()}
+
+			{#if failedPage === currentPage}
+				<div
+					role="alert"
+					class="bg-card flex w-full max-w-2xl flex-col items-center gap-3 rounded-xl border p-6 text-center md:max-w-250"
+				>
+					<p class="text-destructive text-sm">
+						{$t('Failed to load your answers. Please try again.')}
+					</p>
+					<Button variant="outline" onclick={() => showPage(currentPage)}>
+						{$t('Retry')}
+					</Button>
+				</div>
+			{:else if loadingPage === currentPage && pageQuestions.some((q) => !(q.id in feedbackById))}
+				<div class="flex justify-center py-10">
+					<Spinner class="text-primary size-6" />
+				</div>
+			{/if}
+
+			{#each pageQuestions as question, index (question.id)}
+				{@const absoluteIndex = pageStart + index}
+				{@const section = sectionByQuestionId.get(question.id) ?? null}
+				{@const previousQuestion = index === 0 ? null : questions[absoluteIndex - 1]}
+				{@const previousSection = previousQuestion
+					? (sectionByQuestionId.get(previousQuestion.id) ?? null)
+					: null}
+				{@const item = feedbackItem(question)}
+				<!-- Compare the set objects, not ids: a set's id may be null, and every
+				     question in a set maps to the same object. -->
+				{#if section && (index === 0 || previousSection !== section)}
+					<SectionBanner
+						title={section.title}
+						description={section.description}
+						maxQuestionsAllowedToAttempt={section.max_questions_allowed_to_attempt}
+						questionCount={section.question_revisions.length}
+						class="bg-card w-full max-w-2xl rounded-xl border px-4 py-2.5 md:max-w-250"
+					/>
+				{/if}
+				{#if item}
+					{@render feedbackCard_1(item, absoluteIndex)}
+				{/if}
+			{/each}
+
+			{@render pager()}
 		{/if}
 	</div>
 </div>

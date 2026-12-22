@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/svelte';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import ViewFeedback from './ViewFeedback.svelte';
 import {
 	mockCandidate,
@@ -17,7 +17,8 @@ import {
 	mockMatrixInputTextQuestion,
 	mockMatrixInputNumberQuestion,
 	mockMatrixMatchQuestion,
-	mockMatrixRatingQuestion
+	mockMatrixRatingQuestion,
+	mockQuestionSets
 } from '$lib/test-utils';
 
 const createFeedback = (
@@ -30,10 +31,29 @@ const createFeedback = (
 	correct_answer: correctAnswer
 });
 
+/**
+ * Render with feedback given as a list, as the first-open payload returns it.
+ * ViewFeedback takes it keyed by question revision id.
+ */
+const renderView = ({
+	props: { feedback = [], ...props }
+}: {
+	props: Record<string, any> & { feedback?: Array<{ question_revision_id: number }> };
+}) =>
+	render(ViewFeedback, {
+		props: {
+			...props,
+			feedbackById: Object.fromEntries(feedback.map((fb) => [fb.question_revision_id, fb]))
+		} as any
+	});
+
+/** Let the mount-time fetch of a page's missing feedback settle. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe('ViewFeedback', () => {
 	describe('Answer Review heading', () => {
 		it('should display the Answer Review heading', () => {
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback: [], testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -43,7 +63,7 @@ describe('ViewFeedback', () => {
 		it('should display the Answer Review heading even when there are questions', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -55,7 +75,7 @@ describe('ViewFeedback', () => {
 		it('should render a card for each feedback entry', () => {
 			const feedback = [createFeedback(1, [102], [102]), createFeedback(2, [201, 203], [201, 202])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -63,24 +83,28 @@ describe('ViewFeedback', () => {
 			expect(screen.getByText(mockMultipleChoiceQuestion.question_text)).toBeInTheDocument();
 		});
 
-		it('should display question badges', () => {
+		it('should display question badges', async () => {
 			const feedback = [createFeedback(1, [102], [102]), createFeedback(2, [201], [201, 202])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			expect(screen.getByText('Q1')).toBeInTheDocument();
 			expect(screen.getByText('Q2')).toBeInTheDocument();
 			expect(screen.getByText('Q3')).toBeInTheDocument();
 		});
 
-		it('should display marks when marking_scheme is present', () => {
+		it('should display marks when marking_scheme is present', async () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			expect(screen.getAllByText(/\d+ marks?/i)).toHaveLength(3);
 		});
@@ -88,7 +112,7 @@ describe('ViewFeedback', () => {
 		it('should display question instructions when present', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -98,7 +122,7 @@ describe('ViewFeedback', () => {
 		it('should render sectioned payloads in the existing flat feedback flow', () => {
 			const feedback = [createFeedback(1, [102], [102]), createFeedback(2, [201], [201, 202])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -114,7 +138,7 @@ describe('ViewFeedback', () => {
 		it('should render question html and option html content', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -149,7 +173,7 @@ describe('ViewFeedback', () => {
 		it('should render section summaries when question sets are present', () => {
 			const feedback = [createFeedback(1, [102], [102]), createFeedback(2, [201], [201, 202])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -168,7 +192,7 @@ describe('ViewFeedback', () => {
 				{ ...createFeedback(1, [102], [102]), solution: 'Option B is correct because 2 + 2 = 4.' }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -179,7 +203,7 @@ describe('ViewFeedback', () => {
 		it('should not display a solution panel when the feedback entry has no solution', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -189,7 +213,7 @@ describe('ViewFeedback', () => {
 		it('should not display a solution panel when solution is explicitly null', () => {
 			const feedback = [{ ...createFeedback(1, [102], [102]), solution: null }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -202,7 +226,7 @@ describe('ViewFeedback', () => {
 				createFeedback(2, [201], [201, 202])
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -217,7 +241,7 @@ describe('ViewFeedback', () => {
 				{ ...createFeedback(1, [102], [102]), tags: [{ tag_type: 'Difficulty', tag: ['Easy'] }] }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -233,7 +257,7 @@ describe('ViewFeedback', () => {
 				}
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -253,7 +277,7 @@ describe('ViewFeedback', () => {
 				}
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -264,7 +288,7 @@ describe('ViewFeedback', () => {
 		it('should not display a tags panel when the feedback entry has no tags', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -274,7 +298,7 @@ describe('ViewFeedback', () => {
 		it('should not display a tags panel when tags is an empty array', () => {
 			const feedback = [{ ...createFeedback(1, [102], [102]), tags: [] }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -287,7 +311,7 @@ describe('ViewFeedback', () => {
 				createFeedback(2, [201], [201, 202])
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -299,7 +323,7 @@ describe('ViewFeedback', () => {
 		it('should render all options for a single-choice question', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -312,7 +336,7 @@ describe('ViewFeedback', () => {
 		it('should highlight correct answer with green class', () => {
 			const feedback = [createFeedback(1, [101], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -324,7 +348,7 @@ describe('ViewFeedback', () => {
 		it('should highlight wrong submitted answer with red class', () => {
 			const feedback = [createFeedback(1, [101], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -336,7 +360,7 @@ describe('ViewFeedback', () => {
 		it('should not highlight options that are neither correct nor submitted', () => {
 			const feedback = [createFeedback(1, [101], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -348,7 +372,7 @@ describe('ViewFeedback', () => {
 		it('should show green when candidate picked the correct answer', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -362,7 +386,7 @@ describe('ViewFeedback', () => {
 		it('should render all options for a multiple-choice question', () => {
 			const feedback = [createFeedback(2, [201, 202], [201, 202])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -375,7 +399,7 @@ describe('ViewFeedback', () => {
 		it('should highlight correct options green and wrong submitted options red', () => {
 			const feedback = [createFeedback(2, [201, 203], [201, 202])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -396,7 +420,7 @@ describe('ViewFeedback', () => {
 		it('should display marks for multiple-choice question', () => {
 			const feedback = [createFeedback(2, [201], [201, 202])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -405,21 +429,25 @@ describe('ViewFeedback', () => {
 	});
 
 	describe('edge cases', () => {
-		it('should show all questions even when feedback has extra entries', () => {
+		it('should show all questions even when feedback has extra entries', async () => {
 			const feedback = [createFeedback(999, [1], [2])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			expect(screen.getByText(mockSingleChoiceQuestion.question_text)).toBeInTheDocument();
 			expect(screen.getByText(mockMultipleChoiceQuestion.question_text)).toBeInTheDocument();
 		});
 
-		it('should show all questions with empty feedback (unattempted)', () => {
-			const { container } = render(ViewFeedback, {
+		it('should show all questions with empty feedback (unattempted)', async () => {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback: [], testQuestions: mockTestQuestionsResponse }
 			});
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			expect(container.querySelectorAll('[class*="shadow-none"]')).toHaveLength(3);
 		});
@@ -427,7 +455,7 @@ describe('ViewFeedback', () => {
 		it('should handle empty submitted_answer (unanswered question)', () => {
 			const feedback = [createFeedback(1, [], [102])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -441,7 +469,7 @@ describe('ViewFeedback', () => {
 		it('should handle multiple feedback entries with mixed question types', () => {
 			const feedback = [createFeedback(1, [101], [102]), createFeedback(2, [201, 202], [201, 202])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: mockTestQuestionsResponse }
 			});
 
@@ -454,7 +482,7 @@ describe('ViewFeedback', () => {
 		it('should handle testQuestions being null', () => {
 			const feedback = [createFeedback(1, [102], [102])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: null }
 			});
 
@@ -473,7 +501,7 @@ describe('ViewFeedback', () => {
 		it('should render numerical-integer question text', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '8', correct_answer: 8 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -487,7 +515,7 @@ describe('ViewFeedback', () => {
 		it('should display the submitted integer answer', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '8', correct_answer: 8 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -501,7 +529,7 @@ describe('ViewFeedback', () => {
 		it('should show Correct and apply green styling when integer answer exactly matches', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '8', correct_answer: 8 }];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -517,7 +545,7 @@ describe('ViewFeedback', () => {
 		it('should show Incorrect and apply red styling when integer answer does not match', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '5', correct_answer: 8 }];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -532,7 +560,7 @@ describe('ViewFeedback', () => {
 		it('should display the correct answer panel when integer answer is wrong', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '5', correct_answer: 8 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -548,7 +576,7 @@ describe('ViewFeedback', () => {
 		it('should show Not Attempted when submitted_answer is empty', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '', correct_answer: 8 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -559,14 +587,16 @@ describe('ViewFeedback', () => {
 			expect(screen.getByText('Not Attempted')).toBeInTheDocument();
 		});
 
-		it('should show Not Attempted when numerical-integer question has no feedback entry', () => {
-			render(ViewFeedback, {
+		it('should show Not Attempted when numerical-integer question has no feedback entry', async () => {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback: [],
 					testQuestions: testQuestionsWithNumericalInteger
 				}
 			});
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			expect(screen.getByText('Not Attempted')).toBeInTheDocument();
 		});
@@ -574,7 +604,7 @@ describe('ViewFeedback', () => {
 		it('should apply gray styling when no correct_answer is provided', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '8', correct_answer: null }];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -588,7 +618,7 @@ describe('ViewFeedback', () => {
 		it('should not show Wrong mark in the response area when correct_answer is not provided', () => {
 			const feedback = [{ question_revision_id: 6, submitted_answer: '8', correct_answer: null }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -606,7 +636,7 @@ describe('ViewFeedback', () => {
 			it('should show Correct when submitted answer is "0" and correct_answer is 0', () => {
 				const feedback = [{ question_revision_id: 6, submitted_answer: '0', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -621,7 +651,7 @@ describe('ViewFeedback', () => {
 			it('should show green styling when integer answer is 0 and correct answer is 0', () => {
 				const feedback = [{ question_revision_id: 6, submitted_answer: '0', correct_answer: 0 }];
 
-				const { container } = render(ViewFeedback, {
+				const { container } = renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -635,7 +665,7 @@ describe('ViewFeedback', () => {
 			it('should show Incorrect when submitted answer is non-zero and correct_answer is 0', () => {
 				const feedback = [{ question_revision_id: 6, submitted_answer: '5', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -649,7 +679,7 @@ describe('ViewFeedback', () => {
 			it('should display "0" as the correct answer when integer response is wrong and correct_answer is 0', () => {
 				const feedback = [{ question_revision_id: 6, submitted_answer: '5', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -675,7 +705,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 7, submitted_answer: '3.14', correct_answer: 3.14 }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -691,7 +721,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 7, submitted_answer: '3.14', correct_answer: 3.14 }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -709,7 +739,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 7, submitted_answer: '3.16', correct_answer: 3.14 }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -724,7 +754,7 @@ describe('ViewFeedback', () => {
 			// |2.5 - 3.14| = 0.64 > 0.05
 			const feedback = [{ question_revision_id: 7, submitted_answer: '2.5', correct_answer: 3.14 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -740,7 +770,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 7, submitted_answer: '3.14', correct_answer: 3.14 }
 			];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -754,7 +784,7 @@ describe('ViewFeedback', () => {
 		it('should apply red styling when decimal answer is wrong', () => {
 			const feedback = [{ question_revision_id: 7, submitted_answer: '2.5', correct_answer: 3.14 }];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -768,7 +798,7 @@ describe('ViewFeedback', () => {
 		it('should display the correct answer panel when decimal answer is wrong', () => {
 			const feedback = [{ question_revision_id: 7, submitted_answer: '2.5', correct_answer: 3.14 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -783,7 +813,7 @@ describe('ViewFeedback', () => {
 		it('should show Not Attempted when submitted_answer is empty', () => {
 			const feedback = [{ question_revision_id: 7, submitted_answer: '', correct_answer: 3.14 }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback,
@@ -794,14 +824,16 @@ describe('ViewFeedback', () => {
 			expect(screen.getByText('Not Attempted')).toBeInTheDocument();
 		});
 
-		it('should show Not Attempted when numerical-decimal question has no feedback entry', () => {
-			render(ViewFeedback, {
+		it('should show Not Attempted when numerical-decimal question has no feedback entry', async () => {
+			renderView({
 				props: {
 					candidate: mockCandidate,
 					feedback: [],
 					testQuestions: testQuestionsWithNumericalDecimal
 				}
 			});
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			expect(screen.getByText('Not Attempted')).toBeInTheDocument();
 		});
@@ -810,7 +842,7 @@ describe('ViewFeedback', () => {
 			it('should show Correct when submitted answer is "0" and correct_answer is 0', () => {
 				const feedback = [{ question_revision_id: 7, submitted_answer: '0', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -826,7 +858,7 @@ describe('ViewFeedback', () => {
 			it('should show Correct when decimal answer is within 0.05 tolerance of 0', () => {
 				const feedback = [{ question_revision_id: 7, submitted_answer: '0.03', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -841,7 +873,7 @@ describe('ViewFeedback', () => {
 			it('should show Incorrect when decimal answer is outside 0.05 tolerance of 0', () => {
 				const feedback = [{ question_revision_id: 7, submitted_answer: '0.6', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -856,7 +888,7 @@ describe('ViewFeedback', () => {
 			it('should apply green styling when decimal answer is 0 and correct answer is 0', () => {
 				const feedback = [{ question_revision_id: 7, submitted_answer: '0', correct_answer: 0 }];
 
-				const { container } = render(ViewFeedback, {
+				const { container } = renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -870,7 +902,7 @@ describe('ViewFeedback', () => {
 			it('should display "0" as the correct answer when decimal response is wrong and correct_answer is 0', () => {
 				const feedback = [{ question_revision_id: 7, submitted_answer: '0.6', correct_answer: 0 }];
 
-				render(ViewFeedback, {
+				renderView({
 					props: {
 						candidate: mockCandidate,
 						feedback,
@@ -895,7 +927,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 7, submitted_answer: '3.14', correct_answer: 3.14 }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: testQuestionsWithBoth }
 			});
 
@@ -914,7 +946,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 7, submitted_answer: '2.5', correct_answer: 3.14 }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: testQuestionsWithBoth }
 			});
 
@@ -934,7 +966,7 @@ describe('ViewFeedback', () => {
 		it('should render question-level media image in feedback', () => {
 			const feedback = [createFeedback(10, [1001], [1002])];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: testQuestionsWithMedia }
 			});
 
@@ -949,7 +981,7 @@ describe('ViewFeedback', () => {
 		it('should render option-level media in feedback for single-choice', () => {
 			const feedback = [createFeedback(10, [1001], [1002])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: testQuestionsWithMedia }
 			});
 
@@ -973,7 +1005,7 @@ describe('ViewFeedback', () => {
 			};
 			const feedback = [createFeedback(11, [1001], [1002])];
 
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1002,7 +1034,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 4, submitted_answer: 'My subjective answer', correct_answer: [] }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: testQuestionsWithSubjective }
 			});
 
@@ -1019,7 +1051,7 @@ describe('ViewFeedback', () => {
 			};
 			const feedback = [{ question_revision_id: 4, submitted_answer: '', correct_answer: [] }];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: subjectiveOnlyQuestions }
 			});
 
@@ -1036,7 +1068,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 4, submitted_answer: 'My answer', correct_answer: [] }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: subjectiveOnlyQuestions }
 			});
 
@@ -1054,7 +1086,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 4, submitted_answer: 'My answer', correct_answer: [] }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: subjectiveOnlyQuestions }
 			});
 
@@ -1071,7 +1103,7 @@ describe('ViewFeedback', () => {
 				{ question_revision_id: 5, submitted_answer: 'My answer', correct_answer: [] }
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions: subjectiveNoLimitQuestions }
 			});
 
@@ -1094,38 +1126,38 @@ describe('ViewFeedback', () => {
 			];
 
 			it('should render question text', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getByText(mockMatrixInputTextQuestion.question_text)).toBeInTheDocument();
 			});
 
 			it('should render the rows label as a column header', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getByText('Country')).toBeInTheDocument();
 			});
 
 			it('should render the columns label as a column header', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getByText('Capital City')).toBeInTheDocument();
 			});
 
 			it('should render row values', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getByText('France')).toBeInTheDocument();
 				expect(screen.getByText('Japan')).toBeInTheDocument();
 			});
 
 			it('should render one text input per row (2 rows = 2 inputs)', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getAllByRole('textbox')).toHaveLength(2);
 			});
 
 			it('should display submitted values inside the inputs', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				const inputs = screen.getAllByRole('textbox') as HTMLInputElement[];
 				const values = inputs.map((i) => i.value);
@@ -1134,7 +1166,7 @@ describe('ViewFeedback', () => {
 			});
 
 			it('should render inputs as disabled', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				const inputs = screen.getAllByRole('textbox') as HTMLInputElement[];
 				expect(inputs.every((i) => i.disabled)).toBe(true);
@@ -1148,7 +1180,7 @@ describe('ViewFeedback', () => {
 						correct_answer: []
 					}
 				];
-				render(ViewFeedback, {
+				renderView({
 					props: { candidate: mockCandidate, feedback: unattemptedFeedback, testQuestions }
 				});
 
@@ -1157,13 +1189,13 @@ describe('ViewFeedback', () => {
 			});
 
 			it('should not show Not Applicable text', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.queryByText('Not Applicable')).not.toBeInTheDocument();
 			});
 
 			it('should not render radio buttons or checkboxes', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.queryAllByRole('radio')).toHaveLength(0);
 				expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
@@ -1185,21 +1217,21 @@ describe('ViewFeedback', () => {
 			];
 
 			it('should render the rows and columns labels', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getByText('Item')).toBeInTheDocument();
 				expect(screen.getByText('Quantity')).toBeInTheDocument();
 			});
 
 			it('should render row values', () => {
-				render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+				renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 				expect(screen.getByText('Apples')).toBeInTheDocument();
 				expect(screen.getByText('Oranges')).toBeInTheDocument();
 			});
 
 			it('should render number inputs with submitted values', () => {
-				const { container } = render(ViewFeedback, {
+				const { container } = renderView({
 					props: { candidate: mockCandidate, feedback, testQuestions }
 				});
 
@@ -1210,7 +1242,7 @@ describe('ViewFeedback', () => {
 			});
 
 			it('should render number inputs as disabled', () => {
-				const { container } = render(ViewFeedback, {
+				const { container } = renderView({
 					props: { candidate: mockCandidate, feedback, testQuestions }
 				});
 
@@ -1238,34 +1270,34 @@ describe('ViewFeedback', () => {
 		];
 
 		it('should render question text', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText(mockMatrixMatchQuestion.question_text)).toBeInTheDocument();
 		});
 
 		it('should render row label and column label', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('Column A')).toBeInTheDocument();
 			expect(screen.getByText('Column B')).toBeInTheDocument();
 		});
 
 		it('should render row values', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('Apple')).toBeInTheDocument();
 			expect(screen.getByText('Banana')).toBeInTheDocument();
 		});
 
 		it('should render column values', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('Red fruit')).toBeInTheDocument();
 			expect(screen.getByText('Yellow fruit')).toBeInTheDocument();
 		});
 
 		it('should render column keys as table headers', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			const headers = screen.getAllByRole('columnheader');
 			const headerTexts = headers.map((h) => h.textContent?.trim()).filter(Boolean);
@@ -1274,7 +1306,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render row keys in the table body', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			const table = screen.getByRole('table');
 			expect(within(table).getByText('A')).toBeInTheDocument();
@@ -1282,7 +1314,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should show correct styling for a cell that is submitted and correct', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1291,7 +1323,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should show wrong styling for a cell that is submitted but not correct', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1300,7 +1332,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should show missed styling for a cell that is correct but not submitted', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1309,7 +1341,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should show none styling for a cell that is neither submitted nor correct', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1318,7 +1350,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render a check icon inside correct cells', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1328,7 +1360,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render a check icon inside wrong cells', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1338,7 +1370,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should not render a check icon inside missed cells', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1348,7 +1380,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should not render a check icon inside none cells', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1358,7 +1390,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render 4 status indicator boxes for 2×2 matrix', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1375,7 +1407,7 @@ describe('ViewFeedback', () => {
 				}
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback: allCorrectFeedback, testQuestions }
 			});
 
@@ -1383,19 +1415,19 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should show Incorrect result badge when rows do not fully match', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText(/^Incorrect:/)).toBeInTheDocument();
 		});
 
 		it('should not show Not Applicable text', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.queryByText('Not Applicable')).not.toBeInTheDocument();
 		});
 
 		it('should not render checkboxes or radio buttons', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
 			expect(screen.queryAllByRole('radio')).toHaveLength(0);
@@ -1410,7 +1442,7 @@ describe('ViewFeedback', () => {
 				}
 			];
 
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback: unattemptedFeedback, testQuestions }
 			});
 
@@ -1435,19 +1467,19 @@ describe('ViewFeedback', () => {
 		];
 
 		it('should render question text', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText(mockMatrixRatingQuestion.question_text)).toBeInTheDocument();
 		});
 
 		it('should render the rows label', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('Subjects')).toBeInTheDocument();
 		});
 
 		it('should render all column values as headers', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('Very difficult')).toBeInTheDocument();
 			expect(screen.getByText('A little difficult')).toBeInTheDocument();
@@ -1455,7 +1487,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render column keys in parentheses', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('(1)')).toBeInTheDocument();
 			expect(screen.getByText('(2)')).toBeInTheDocument();
@@ -1463,7 +1495,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render all row values', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getByText('Math')).toBeInTheDocument();
 			expect(screen.getByText('Physics')).toBeInTheDocument();
@@ -1471,13 +1503,13 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should render one radio button per row-column combination (3 rows × 3 cols = 9)', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.getAllByRole('radio')).toHaveLength(9);
 		});
 
 		it('should check the submitted radio for row 1 (Math → A little difficult)', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1489,7 +1521,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should check the submitted radio for row 2 (Physics → Okay / manageable)', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1501,7 +1533,7 @@ describe('ViewFeedback', () => {
 		});
 
 		it('should leave all radios unchecked for an unanswered row', () => {
-			const { container } = render(ViewFeedback, {
+			const { container } = renderView({
 				props: { candidate: mockCandidate, feedback, testQuestions }
 			});
 
@@ -1519,7 +1551,7 @@ describe('ViewFeedback', () => {
 					correct_answer: []
 				}
 			];
-			render(ViewFeedback, {
+			renderView({
 				props: { candidate: mockCandidate, feedback: unattemptedFeedback, testQuestions }
 			});
 
@@ -1527,31 +1559,204 @@ describe('ViewFeedback', () => {
 			expect(radios.every((r) => !r.checked)).toBe(true);
 		});
 
-		it('should render all radios unchecked when no feedback entry exists', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback: [], testQuestions } });
+		it('should render all radios unchecked when no feedback entry exists', async () => {
+			renderView({ props: { candidate: mockCandidate, feedback: [], testQuestions } });
+			// Questions without a feedback entry are fetched before they are shown.
+			await settle();
 
 			const radios = screen.getAllByRole('radio') as HTMLInputElement[];
 			expect(radios.every((r) => !r.checked)).toBe(true);
 		});
 
 		it('should have disabled attribute on all radio buttons', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			const radios = screen.getAllByRole('radio') as HTMLInputElement[];
 			expect(radios.every((r) => r.disabled)).toBe(true);
 		});
 
 		it('should not show Not Applicable text', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.queryByText('Not Applicable')).not.toBeInTheDocument();
 		});
 
 		it('should not show a result badge for matrix-rating questions', () => {
-			render(ViewFeedback, { props: { candidate: mockCandidate, feedback, testQuestions } });
+			renderView({ props: { candidate: mockCandidate, feedback, testQuestions } });
 
 			expect(screen.queryByText(/^Correct:/)).not.toBeInTheDocument();
 			expect(screen.queryByText(/^Incorrect:/)).not.toBeInTheDocument();
+		});
+	});
+
+	describe('pagination', () => {
+		const makeQuestions = (count: number) =>
+			Array.from({ length: count }, (_, i) => ({
+				...mockSingleChoiceQuestion,
+				id: i + 1,
+				question_text: `Question ${i + 1}`
+			}));
+		const ids = (from: number, to: number) =>
+			Array.from({ length: to - from + 1 }, (_, i) => from + i);
+		const feedbackFor = (questionIds: number[]) =>
+			questionIds.map((id) => createFeedback(id, [102], [102]));
+
+		const renderPaged = (
+			count: number,
+			seededIds: number[],
+			onLoadFeedback = vi.fn().mockResolvedValue(undefined),
+			testQuestions: any = { question_revisions: makeQuestions(count), question_pagination: 5 }
+		) => {
+			const result = renderView({
+				props: {
+					candidate: mockCandidate,
+					feedback: feedbackFor(seededIds),
+					testQuestions,
+					onLoadFeedback
+				}
+			});
+			return { ...result, onLoadFeedback };
+		};
+
+		it('should show only the first 10 questions on page 1', () => {
+			renderPaged(25, ids(1, 25));
+
+			expect(screen.getByText('Question 1')).toBeInTheDocument();
+			expect(screen.getByText('Question 10')).toBeInTheDocument();
+			expect(screen.queryByText('Question 11')).not.toBeInTheDocument();
+			expect(screen.getAllByText(/Page\s+1\s+of\s+3/)).toHaveLength(2);
+		});
+
+		it('should not show a pager when every question fits on one page', () => {
+			renderPaged(10, ids(1, 10));
+
+			expect(screen.queryByRole('button', { name: /Next/ })).not.toBeInTheDocument();
+		});
+
+		it('should disable Previous on the first page and Next on the last', async () => {
+			renderPaged(15, ids(1, 15));
+
+			expect(screen.getAllByRole('button', { name: /Previous/ })[0]).toBeDisabled();
+			await fireEvent.click(screen.getAllByRole('button', { name: /Next/ })[0]);
+			expect(screen.getAllByRole('button', { name: /Next/ })[0]).toBeDisabled();
+		});
+
+		it('should fetch the missing feedback for a page when navigating to it', async () => {
+			const pending: Array<() => void> = [];
+			const onLoadFeedback = vi.fn(() => new Promise<void>((r) => pending.push(r)));
+			renderPaged(25, ids(1, 10), onLoadFeedback);
+			// Mounting prefetches page 2.
+			await waitFor(() => expect(onLoadFeedback).toHaveBeenCalledWith(ids(11, 20)));
+
+			await fireEvent.click(screen.getAllByRole('button', { name: /Next/ })[0]);
+
+			// The visit shares the in-flight prefetch rather than fetching again.
+			expect(onLoadFeedback).toHaveBeenCalledTimes(1);
+			expect(screen.queryByText('Question 11')).not.toBeInTheDocument();
+			expect(screen.queryByText('Question 10')).not.toBeInTheDocument();
+
+			pending[0]();
+			expect(await screen.findByText('Question 11')).toBeInTheDocument();
+			expect(screen.getByText('Q11')).toBeInTheDocument();
+			// Then page 3 is prefetched.
+			await waitFor(() => expect(onLoadFeedback).toHaveBeenLastCalledWith(ids(21, 25)));
+		});
+
+		it('should not fetch pages whose feedback is already loaded', async () => {
+			const { onLoadFeedback } = renderPaged(25, ids(1, 25));
+
+			await fireEvent.click(screen.getAllByRole('button', { name: /Next/ })[0]);
+			await fireEvent.click(screen.getAllByRole('button', { name: /Next/ })[0]);
+			await settle();
+
+			expect(screen.getByText('Question 21')).toBeInTheDocument();
+			expect(onLoadFeedback).not.toHaveBeenCalled();
+		});
+
+		it('should fetch gaps in the first page on mount', async () => {
+			const { onLoadFeedback } = renderPaged(12, [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12]);
+
+			await waitFor(() => expect(onLoadFeedback).toHaveBeenCalledWith([10]));
+		});
+
+		it('should hide questions whose feedback is still loading', async () => {
+			let resolve!: () => void;
+			const onLoadFeedback = vi.fn(() => new Promise<void>((r) => (resolve = r)));
+			renderPaged(12, [], onLoadFeedback);
+
+			expect(screen.queryByText('Question 1')).not.toBeInTheDocument();
+			expect(screen.getByRole('status')).toBeInTheDocument();
+
+			resolve();
+			expect(await screen.findByText('Question 1')).toBeInTheDocument();
+		});
+
+		it('should show an error with a retry when a page fails to load', async () => {
+			const onLoadFeedback = vi
+				.fn()
+				.mockRejectedValueOnce(new Error('boom'))
+				.mockResolvedValue(undefined);
+			renderPaged(12, [], onLoadFeedback);
+
+			expect(await screen.findByRole('alert')).toHaveTextContent(
+				'Failed to load your answers. Please try again.'
+			);
+			expect(screen.queryByText('Question 1')).not.toBeInTheDocument();
+
+			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+			expect(await screen.findByText('Question 1')).toBeInTheDocument();
+			expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+			expect(onLoadFeedback).toHaveBeenNthCalledWith(2, ids(1, 10));
+		});
+
+		it('should show a banner for each section when sections have no id', () => {
+			const questions = makeQuestions(4);
+			const sectioned = {
+				question_revisions: questions,
+				question_pagination: 5,
+				question_sets: [
+					{
+						...mockQuestionSets[0],
+						id: null,
+						title: 'Part One',
+						question_revisions: questions.slice(0, 2)
+					},
+					{
+						...mockQuestionSets[1],
+						id: null,
+						title: 'Part Two',
+						question_revisions: questions.slice(2)
+					}
+				]
+			};
+			renderPaged(4, ids(1, 4), undefined, sectioned);
+
+			expect(screen.getByText('Part One')).toBeInTheDocument();
+			expect(screen.getByText('Part Two')).toBeInTheDocument();
+		});
+
+		it('should repeat a section banner at the top of a page that continues the section', async () => {
+			const questions = makeQuestions(15);
+			const sectioned = {
+				question_revisions: questions,
+				question_pagination: 5,
+				question_sets: [
+					{ ...mockQuestionSets[0], title: 'Part One', question_revisions: questions.slice(0, 8) },
+					{ ...mockQuestionSets[1], title: 'Part Two', question_revisions: questions.slice(8) }
+				]
+			};
+			renderPaged(15, ids(1, 15), undefined, sectioned);
+
+			expect(screen.getByText('Part One')).toBeInTheDocument();
+			expect(screen.getByText('Part Two')).toBeInTheDocument();
+
+			await fireEvent.click(screen.getAllByRole('button', { name: /Next/ })[0]);
+
+			expect(screen.queryByText('Part One')).not.toBeInTheDocument();
+			expect(screen.getByText('Part Two')).toBeInTheDocument();
+			// Numbering continues across pages.
+			expect(screen.getByText('Q11')).toBeInTheDocument();
 		});
 	});
 });
